@@ -790,7 +790,11 @@ _runtime_import_lock = threading.RLock()
 _runtime_thread_context = threading.local()
 _runtime_contexts = set()
 _runtime_shared_modules = {}
-_runtime_stdlib_modules = {}
+# Stdlib modules are process-wide singletons (C accelerators, class
+# identities such as asyncio.CancelledError). Re-importing one after the
+# entry import produced a SECOND module object whose exception classes no
+# code holding the first instance could catch. Keep them process-shared.
+_runtime_stdlib_modules = frozenset(getattr(sys, "stdlib_module_names", ()))
 _runtime_shared_package_names = set()
 _runtime_extension_suffixes = tuple(importlib.machinery.EXTENSION_SUFFIXES)
 _runtime_original_import = builtins.__import__
@@ -982,7 +986,8 @@ def _is_shared_module_name(module_name):
 
 
 def _is_process_shared_module_name(module_name):
-    return module_name in _runtime_stdlib_modules or _is_shared_module_name(
+    root = module_name.partition(".")[0]
+    return root in _runtime_stdlib_modules or _is_shared_module_name(
         module_name
     )
 
@@ -1430,8 +1435,14 @@ class _RuntimeContext:
             finally:
                 # Restore the process-wide table exactly as it was before the
                 # import. Plugin code keeps direct references to its modules.
+                # Stdlib and process-shared modules stay: popping them forced
+                # a full re-execution on the next lazy import, duplicating
+                # class identities (asyncio.CancelledError et al.) across
+                # module instances.
                 for module_name in tuple(sys.modules):
                     if module_name not in previous_modules:
+                        if _is_process_shared_module_name(module_name):
+                            continue
                         sys.modules.pop(module_name, None)
                 for module_name, module in previous_modules.items():
                     sys.modules[module_name] = module
