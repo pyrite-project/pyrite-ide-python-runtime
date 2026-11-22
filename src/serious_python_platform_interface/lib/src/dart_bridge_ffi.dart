@@ -944,10 +944,21 @@ _patch_runtime_threading()
 sys.path = _RuntimePath(_runtime_base_sys_path)
 
 
+def _module_attr(module, name):
+    # Read module bookkeeping from the instance namespace instead of getattr():
+    # proxy modules (torch.ops, transformers' lazy aliases) define __getattr__
+    # that either fabricates attributes or performs a real import, so probing
+    # them here would hand back non-iterable proxies or trigger heavy imports.
+    namespace = getattr(module, "__dict__", None)
+    if not isinstance(namespace, dict):
+        return None
+    return namespace.get(name)
+
+
 def _is_native_extension(module):
-    origin = getattr(module, "__file__", None)
+    origin = _module_attr(module, "__file__")
     if not origin:
-        spec = getattr(module, "__spec__", None)
+        spec = _module_attr(module, "__spec__")
         origin = getattr(spec, "origin", None) if spec is not None else None
     return bool(
         origin
@@ -956,9 +967,9 @@ def _is_native_extension(module):
 
 
 def _module_origin(module):
-    origin = getattr(module, "__file__", None)
+    origin = _module_attr(module, "__file__")
     if not origin:
-        spec = getattr(module, "__spec__", None)
+        spec = _module_attr(module, "__spec__")
         origin = getattr(spec, "origin", None) if spec is not None else None
     if origin:
         return str(origin)
@@ -996,10 +1007,45 @@ def _normalized_distribution_name(name):
     return re.sub(r"[-_.]+", "-", str(name)).lower()
 
 
+_packages_distributions_cache = {}
+
+
+def _packages_distributions_cached():
+    # importlib.metadata.packages_distributions() reads the file list of
+    # every installed distribution and stats each entry (a single large
+    # distribution can ship tens of thousands of files). The result depends
+    # only on sys.path, which is swapped per target, so cache it per path
+    # signature instead of rescanning on every import.
+    key = tuple(sys.path)
+    cached = _packages_distributions_cache.get(key)
+    if cached is None:
+        try:
+            cached = importlib.metadata.packages_distributions()
+        except Exception:
+            return {}
+        _packages_distributions_cache[key] = cached
+    return cached
+
+
+_distribution_requires_cache = {}
+
+
+def _distribution_requires_cached(distribution_name):
+    key = (tuple(sys.path), _normalized_distribution_name(distribution_name))
+    if key not in _distribution_requires_cache:
+        try:
+            _distribution_requires_cache[key] = (
+                importlib.metadata.distribution(distribution_name).requires
+                or ()
+            )
+        except Exception:
+            _distribution_requires_cache[key] = ()
+    return _distribution_requires_cache[key]
+
+
 def _native_wrapper_package_names(context, native_package_names):
-    try:
-        package_distributions = importlib.metadata.packages_distributions()
-    except Exception:
+    package_distributions = _packages_distributions_cached()
+    if not package_distributions:
         return set()
 
     native_distribution_names = {
@@ -1018,14 +1064,7 @@ def _native_wrapper_package_names(context, native_package_names):
     wrappers = set()
     for package_name in loaded_package_names:
         for distribution_name in package_distributions.get(package_name, ()):
-            try:
-                requirements = (
-                    importlib.metadata.distribution(distribution_name).requires
-                    or ()
-                )
-            except Exception:
-                continue
-            for requirement in requirements:
+            for requirement in _distribution_requires_cached(distribution_name):
                 match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
                 if match and _normalized_distribution_name(
                     match.group(0)
@@ -1370,13 +1409,13 @@ class _RuntimeContext:
 
     def _owns_module(self, module):
         candidates = []
-        origin = getattr(module, "__file__", None)
+        origin = _module_attr(module, "__file__")
         if origin:
             candidates.append(origin)
-        spec = getattr(module, "__spec__", None)
+        spec = _module_attr(module, "__spec__")
         if spec is not None and getattr(spec, "origin", None):
             candidates.append(spec.origin)
-        package_path = getattr(module, "__path__", None)
+        package_path = _module_attr(module, "__path__")
         if package_path:
             candidates.extend(package_path)
         for candidate in candidates:
@@ -1423,7 +1462,13 @@ class _RuntimeContext:
                 sys.modules.update(self.modules)
                 sys.modules.update(_runtime_shared_modules)
                 sys.path[:] = self.sys_path
+                present_modules = frozenset(sys.modules)
                 result = callback()
+                if frozenset(sys.modules) == present_modules:
+                    # Cached import: the module table is unchanged, so
+                    # promotion and the cache rebuild below would only
+                    # reproduce the state that is already in place.
+                    return result
                 _promote_native_packages(self)
                 self.modules = {
                     module_name: module
