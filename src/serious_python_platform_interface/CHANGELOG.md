@@ -1,3 +1,7 @@
+## Unreleased
+
+* Always load the release `dart_bridge.dll` on Windows so Flutter Debug builds use a CPython ABI compatible with standard native extension wheels.
+
 ## 5.0.0
 
 * Align with the serious_python **5.0.0** release ([#253](https://github.com/flet-dev/serious-python/pull/253)).

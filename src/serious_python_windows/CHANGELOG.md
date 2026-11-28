@@ -1,3 +1,7 @@
+## Unreleased
+
+* Use the release CPython and `dart_bridge` ABI in every Windows Flutter build mode, including Debug, so standard native extension wheels from PyPI can be imported.
+
 ## 5.0.0
 
 * Align with the serious_python **5.0.0** release ([#253](https://github.com/flet-dev/serious-python/pull/253)).

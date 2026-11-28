@@ -1,3 +1,9 @@
+## Unreleased
+
+* Load the bundled versioned `libpython` as a process-startup dependency so
+  Linux native extension wheels can resolve Python C API symbols such as
+  `PyModuleDef_Init` when the interpreter is embedded through Dart FFI.
+
 ## 5.0.0
 
 * Align with the serious_python **5.0.0** release ([#253](https://github.com/flet-dev/serious-python/pull/253)).

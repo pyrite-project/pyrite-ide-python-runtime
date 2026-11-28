@@ -218,6 +218,8 @@ class PackageCommand extends Command {
       List<String> archArg = argResults?['arch'];
       List<String> requirements = argResults?['requirements'];
       String? assetPath = argResults?['asset'];
+      final legacyAssetRequested =
+          assetPath != null && assetPath.trim().isNotEmpty;
       List<String> exclude = argResults?['exclude'];
       bool skipSitePackages = argResults?["skip-site-packages"];
       bool compileApp = argResults?["compile-app"];
@@ -300,9 +302,9 @@ class PackageCommand extends Command {
         await _buildDir!.create();
       }
 
-      // asset path (only the web/Emscripten target produces an `app.zip` asset;
-      // native platforms stage the unpacked app to SERIOUS_PYTHON_APP instead,
-      // so they create neither the `app/` dir nor an `app.zip`).
+      // Web always produces an app asset. Native targets normally stage an
+      // unpacked app, but an explicit --asset keeps the legacy archive flow
+      // used for Pyrite's runtime boot scripts.
       if (assetPath == null) {
         assetPath = "app/app.zip";
       } else if (assetPath.startsWith("/") || assetPath.startsWith("\\")) {
@@ -310,7 +312,7 @@ class PackageCommand extends Command {
       }
 
       final dest = File(path.join(currentPath, assetPath));
-      if (isWeb && !await dest.parent.exists()) {
+      if ((isWeb || legacyAssetRequested) && !await dest.parent.exists()) {
         stdout.writeln("Creating asset directory: ${dest.parent.path}");
         await dest.parent.create(recursive: true);
       }
@@ -564,8 +566,7 @@ class PackageCommand extends Command {
         }
       }
 
-      if (isWeb) {
-        // Web (Pyodide) still ships the app as a zip asset.
+      if (isWeb || legacyAssetRequested) {
         stdout.writeln(
             "Creating app archive at ${dest.path} from a temp directory");
         await zipDirectoryPosix(tempDir, dest);
@@ -574,14 +575,11 @@ class PackageCommand extends Command {
         stdout.writeln("Writing app archive hash to ${dest.path}.hash");
         await File("${dest.path}.hash")
             .writeAsString(await calculateFileHash(dest.path));
-      } else {
+      }
+
+      if (!isWeb && appPackageRoot != null) {
         // Native platforms: stage the unpacked app for the platform native
         // build to copy into the bundle (Android zips it as a stored asset).
-        if (appPackageRoot == null) {
-          throw Exception(
-              "$appEnvironmentVariable environment variable must be set for "
-              "$platform packaging (staging dir for the unpacked app).");
-        }
         final appStagingDir = Directory(appPackageRoot);
         stdout.writeln("Staging unpacked app to ${appStagingDir.path}");
         if (await appStagingDir.exists()) {
@@ -600,6 +598,11 @@ class PackageCommand extends Command {
             !_isFalsy(Platform.environment[darwinSpmEnvironmentVariable])) {
           await _stageDarwinSpm(platform, currentPath);
         }
+      } else if (!isWeb && !legacyAssetRequested) {
+        throw Exception(
+            "$appEnvironmentVariable environment variable must be set for "
+            "$platform packaging (staging dir for the unpacked app), or an "
+            "explicit --asset must be provided for legacy asset packaging.");
       }
     } catch (e) {
       stderr.writeln("Error: $e");

@@ -45,3 +45,5 @@ __pypackages__/
 
 # FVM
 .fvm/
+
+src/serious_python_android/android/src/main/site-packages/

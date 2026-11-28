@@ -57,10 +57,11 @@ class SeriousPythonLinux extends SeriousPythonPlatform {
       ...?environmentVariables,
     };
 
-    final rc = runPython(
+    final hasScript = script != null && script.isNotEmpty;
+    final result = await runPersistentPythonDetailed(
       bridge: DartBridge.instance,
-      appPath: script == null ? appPath : null,
-      script: script,
+      appPath: hasScript ? null : appPath,
+      script: hasScript ? script : null,
       modulePaths: pythonPaths,
       environmentVariables: env,
       sync: sync ?? false,
@@ -68,18 +69,22 @@ class SeriousPythonLinux extends SeriousPythonPlatform {
 
     // sync=true: rc is the Python exit code. sync=false: rc is the spawn
     // result (0 = worker thread started successfully).
-    return rc != 0 ? 'Python exited with code $rc' : null;
+    if (result.error != null) return result.error;
+    return result.exitCode != 0
+        ? 'Python exited with code ${result.exitCode}'
+        : null;
   }
 
   /// The Linux CMakeLists installs the python stdlib at
   /// `<exeDir>/python<X.Y>`. Find the right subdir by name pattern.
   static String _resolvePythonStdlibDir(String exeDir) {
     final pattern = RegExp(r'^python3\.\d+$');
-    final match = Directory(exeDir).listSync().whereType<Directory>().firstWhere(
-          (d) => pattern.hasMatch(p.basename(d.path)),
-          orElse: () => throw StateError(
-              'serious_python: no python3.<minor> stdlib dir found under $exeDir'),
-        );
+    final match =
+        Directory(exeDir).listSync().whereType<Directory>().firstWhere(
+              (d) => pattern.hasMatch(p.basename(d.path)),
+              orElse: () => throw StateError(
+                  'serious_python: no python3.<minor> stdlib dir found under $exeDir'),
+            );
     return match.path;
   }
 }

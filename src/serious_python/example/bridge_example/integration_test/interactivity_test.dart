@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:serious_python/serious_python.dart';
 
 import '_helpers.dart';
 
@@ -35,5 +36,31 @@ void main() {
         findsOneWidget,
       );
     }
+
+    // Pyrite runs boot/setup/plugin targets in one interpreter. Verify that a
+    // second target executes while main.py is still alive, and that a later
+    // target observes both interpreter state and newly supplied environment.
+    expect(
+      await SeriousPython.runProgram(
+        'unused.py',
+        script: 'import builtins; builtins._persistent_run_marker = 42',
+        sync: true,
+      ),
+      isNull,
+    );
+    expect(
+      await SeriousPython.runProgram(
+        'unused.py',
+        script: '''
+import builtins
+import os
+assert builtins._persistent_run_marker == 42
+assert os.environ["PERSISTENT_RUN_ENV"] == "updated"
+''',
+        environmentVariables: const {'PERSISTENT_RUN_ENV': 'updated'},
+        sync: true,
+      ),
+      isNull,
+    );
   });
 }
